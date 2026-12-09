@@ -665,25 +665,41 @@ export class DetailView extends ItemView {
       const sec = sheet.createDiv('pw-filter-section')
       sec.createDiv({ cls: 'pw-filter-label', text: t('detail.filterDateRange') })
 
-      const row = sec.createDiv('pw-detail-date-row')
       const defaults = this.getMonthDateDefaults()
-
-      const fromInput = row.createEl('input', { cls: 'pw-date-input' })
-      fromInput.type = 'date'
-      fromInput.value = this.filterDateFrom ?? defaults.from
-      fromInput.addEventListener('change', () => {
-        this.filterDateFrom = fromInput.value || null
-        void this.ensureCacheForCurrentFilter().then(() => this.applyFilters())
-      })
-
-      row.createEl('span', { text: '─', cls: 'pw-date-sep' })
-
-      const toInput = row.createEl('input', { cls: 'pw-date-input' })
-      toInput.type = 'date'
-      toInput.value = this.filterDateTo ?? defaults.to
-      toInput.addEventListener('change', () => {
-        this.filterDateTo = toInput.value || null
-        void this.ensureCacheForCurrentFilter().then(() => this.applyFilters())
+      renderDateFilterBar({
+        container: sec,
+        mode: this.dateFilterMode,
+        dateFrom: this.filterDateFrom,
+        dateTo: this.filterDateTo,
+        defaultFrom: defaults.from,
+        defaultTo: defaults.to,
+        onModeChange: (nextMode) => {
+          this.dateFilterMode = nextMode
+          if (nextMode === 'month') {
+            this.filterDateFrom = null
+            this.filterDateTo = null
+          } else if (nextMode === 'day') {
+            const day = this.filterDateFrom ?? defaults.from
+            this.filterDateFrom = day
+            this.filterDateTo = day
+          } else {
+            this.filterDateFrom = this.filterDateFrom ?? defaults.from
+            this.filterDateTo = this.filterDateTo ?? defaults.to
+          }
+          void this.ensureCacheForCurrentFilter().then(() => {
+            rerender()
+            this.applyFilters()
+          })
+        },
+        onApply: (mode, from, to) => {
+          this.dateFilterMode = mode
+          this.filterDateFrom = from
+          this.filterDateTo = to
+          void this.ensureCacheForCurrentFilter().then(() => {
+            rerender()
+            this.applyFilters()
+          })
+        },
       })
     }
 
