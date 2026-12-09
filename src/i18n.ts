@@ -90,7 +90,10 @@ const translations = {
     'detail.filterAllAccounts': '全部帳戶',
     'detail.filterDateRange': '日期範圍',
     'detail.dateModeMonth': '按月',
+    'detail.dateModeDay': '單日',
     'detail.dateModeRange': '自訂日期',
+    'detail.dateApply': '確認',
+    'detail.pickDate': '選擇日期',
     'detail.filterClearAll': '清除全部',
     'detail.filterDone': '完成',
 
@@ -304,7 +307,10 @@ const translations = {
     'detail.filterAllAccounts': 'All accounts',
     'detail.filterDateRange': 'Date range',
     'detail.dateModeMonth': 'By month',
+    'detail.dateModeDay': 'Single day',
     'detail.dateModeRange': 'Custom range',
+    'detail.dateApply': 'Apply',
+    'detail.pickDate': 'Pick date',
     'detail.filterClearAll': 'Clear all',
     'detail.filterDone': 'Done',
 

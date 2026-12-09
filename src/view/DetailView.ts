@@ -9,6 +9,7 @@ import { currentYearMonth, formatAmount } from '../utils'
 import { renderSharedHeader } from './SharedHeader'
 import { buildAmountDisplay, buildLine3Display, buildWalletText } from './detailRow'
 import { buildFullDate, CachedTransaction, resolveTargetMonths } from './detailDateRange'
+import { DateFilterMode, renderDateFilterBar } from './DateFilterBar'
 
 export const DETAIL_VIEW_TYPE = 'penny-wallet-detail'
 
@@ -20,7 +21,7 @@ export class DetailView extends ItemView {
   private filterWallets: Set<string> = new Set()          // empty = all
   private filterDateFrom: string | null = null            // YYYY-MM-DD; null = no lower bound
   private filterDateTo: string | null = null              // YYYY-MM-DD; null = no upper bound
-  private dateFilterMode: 'month' | 'range' = 'month'
+  private dateFilterMode: DateFilterMode = 'month'
   private filterSearch: string = ''
   private catPanelOpen: boolean = false
   private accountPanelOpen: boolean = false
@@ -441,64 +442,44 @@ export class DetailView extends ItemView {
   }
 
   private renderDateRangeRow(header: HTMLElement): void {
-    const row = header.createDiv('pw-detail-date-row')
     const defaults = this.getMonthDateDefaults()
-
-    const modeSwitch = row.createDiv('pw-date-mode-switch')
-    const monthBtn = modeSwitch.createEl('button', {
-      cls: 'pw-date-mode-btn' + (this.dateFilterMode === 'month' ? ' is-active' : ''),
-      text: t('detail.dateModeMonth'),
-    })
-    monthBtn.dataset['testid'] = 'date-mode-month'
-    monthBtn.addEventListener('click', () => {
-      if (this.dateFilterMode === 'month') return
-      this.dateFilterMode = 'month'
-      this.filterDateFrom = null
-      this.filterDateTo = null
-      void this.render()
-    })
-
-    const rangeBtn = modeSwitch.createEl('button', {
-      cls: 'pw-date-mode-btn' + (this.dateFilterMode === 'range' ? ' is-active' : ''),
-      text: t('detail.dateModeRange'),
-    })
-    rangeBtn.dataset['testid'] = 'date-mode-range'
-    rangeBtn.addEventListener('click', () => {
-      if (this.dateFilterMode === 'range') return
-      this.dateFilterMode = 'range'
-      this.filterDateFrom = this.filterDateFrom ?? defaults.from
-      this.filterDateTo = this.filterDateTo ?? defaults.to
-      void this.render()
-    })
-
-    if (this.dateFilterMode === 'range') {
-      const fromInput = row.createEl('input', { cls: 'pw-date-input' })
-      fromInput.type = 'date'
-      fromInput.value = this.filterDateFrom ?? defaults.from
-      fromInput.dataset['testid'] = 'date-input-from'
-      fromInput.addEventListener('change', () => {
-        this.filterDateFrom = fromInput.value || null
+    renderDateFilterBar({
+      container: header,
+      mode: this.dateFilterMode,
+      dateFrom: this.filterDateFrom,
+      dateTo: this.filterDateTo,
+      defaultFrom: defaults.from,
+      defaultTo: defaults.to,
+      onModeChange: (nextMode) => {
+        this.dateFilterMode = nextMode
+        if (nextMode === 'month') {
+          this.filterDateFrom = null
+          this.filterDateTo = null
+        } else if (nextMode === 'day') {
+          const day = this.filterDateFrom ?? defaults.from
+          this.filterDateFrom = day
+          this.filterDateTo = day
+        } else {
+          this.filterDateFrom = this.filterDateFrom ?? defaults.from
+          this.filterDateTo = this.filterDateTo ?? defaults.to
+        }
         void this.render()
-      })
-
-      row.createEl('span', { text: '─', cls: 'pw-date-sep' })
-
-      const toInput = row.createEl('input', { cls: 'pw-date-input' })
-      toInput.type = 'date'
-      toInput.value = this.filterDateTo ?? defaults.to
-      toInput.dataset['testid'] = 'date-input-to'
-      toInput.addEventListener('change', () => {
-        this.filterDateTo = toInput.value || null
+      },
+      onApply: (mode, from, to) => {
+        this.dateFilterMode = mode
+        this.filterDateFrom = from
+        this.filterDateTo = to
         void this.render()
-      })
-    }
-
-    const clearBtn = row.createEl('button', {
-      cls: 'pw-action-btn pw-clear-btn',
-      text: t('detail.filterClearAll'),
+      },
+      extraRightEl: (row) => {
+        const clearBtn = row.createEl('button', {
+          cls: 'pw-action-btn pw-clear-btn',
+          text: t('detail.filterClearAll'),
+        })
+        clearBtn.dataset['testid'] = 'detail-clear-filters'
+        clearBtn.addEventListener('click', () => this.clearAllFilters())
+      },
     })
-    clearBtn.dataset['testid'] = 'detail-clear-filters'
-    clearBtn.addEventListener('click', () => this.clearAllFilters())
   }
 
   private clearAllFilters() {

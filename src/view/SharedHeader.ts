@@ -81,7 +81,11 @@ export function renderSharedHeader(container: HTMLElement, opts: SharedHeaderOpt
 
 async function openOrRevealView(view: ItemView, type: string, state?: Record<string, unknown>) {
   const existing = view.app.workspace.getLeavesOfType(type)
-  const leaf = existing[0] ?? view.app.workspace.getLeaf('tab')
+  if (existing[0]) {
+    void view.app.workspace.revealLeaf(existing[0])
+    return
+  }
+  const leaf = view.app.workspace.getLeaf('tab')
   await leaf.setViewState({ type, active: true, state })
   void view.app.workspace.revealLeaf(leaf)
 }

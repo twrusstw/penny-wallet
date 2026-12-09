@@ -6,6 +6,8 @@ import { createMetric, renderCard } from './components'
 import { TransactionType } from '../types'
 import { DETAIL_VIEW_TYPE } from './DetailView'
 import { renderSharedHeader } from './SharedHeader'
+import { DateFilterMode, renderDateFilterBar } from './DateFilterBar'
+import { buildFullDate, resolveTargetMonths } from './detailDateRange'
 import { Chart } from 'chart.js'
 import { MonthData, drawIncExpChart, drawPie, getMonthRangeEndingAt } from './charts'
 
@@ -14,6 +16,9 @@ export const DASHBOARD_VIEW_TYPE = 'penny-wallet-dashboard'
 export class DashboardView extends ItemView {
   private walletFile: WalletFile
   private currentYearMonth: string
+  private dateFilterMode: DateFilterMode = 'month'
+  private filterDateFrom: string | null = null
+  private filterDateTo: string | null = null
   private charts: Chart[] = []
 
   private clearCharts() {
@@ -38,6 +43,13 @@ export class DashboardView extends ItemView {
     this.registerEvent(
       (this.app.workspace as Events).on('css-change', () => { void this.render() })
     )
+    this.registerEvent(
+      this.app.workspace.on('active-leaf-change', (leaf) => {
+        if (leaf === this.leaf) {
+          this.charts.forEach(c => c.resize())
+        }
+      })
+    )
     await this.render()
   }
 
@@ -47,26 +59,94 @@ export class DashboardView extends ItemView {
     return Promise.resolve()
   }
 
+  private getMonthDateDefaults(): { from: string; to: string } {
+    const [y, m] = this.currentYearMonth.split('-').map(Number)
+    const last = new Date(y, m, 0).getDate()
+    return {
+      from: `${this.currentYearMonth}-01`,
+      to: `${this.currentYearMonth}-${String(last).padStart(2, '0')}`,
+    }
+  }
+
   async render() {
     const { contentEl } = this
     this.clearCharts()
     contentEl.empty()
     contentEl.addClass('pw-dashboard')
 
-    const months = getMonthRangeEndingAt(this.currentYearMonth, 6)
+    const anchorYm = this.dateFilterMode === 'month'
+      ? this.currentYearMonth
+      : (this.filterDateTo ?? this.filterDateFrom ?? `${this.currentYearMonth}-01`).slice(0, 7)
+    const months = getMonthRangeEndingAt(anchorYm, 6)
 
-    const [transactions, summaries, netTimeline] = await Promise.all([
-      this.walletFile.readMonth(this.currentYearMonth),
+    const targetMonths = this.dateFilterMode === 'month'
+      ? [this.currentYearMonth]
+      : resolveTargetMonths(
+          this.walletFile.getAllYearMonths(),
+          this.currentYearMonth,
+          this.filterDateFrom,
+          this.filterDateTo,
+        )
+
+    const [monthTxLists, summaries, netTimeline] = await Promise.all([
+      Promise.all(targetMonths.map(ym => this.walletFile.readMonth(ym))),
       this.walletFile.getMonthSummaries(months),
       this.walletFile.getNetAssetTimeline(months),
     ])
+
+    const transactions = targetMonths.flatMap((ym, idx) =>
+      monthTxLists[idx].filter(tx => {
+        if (this.dateFilterMode === 'month') return true
+        const fullDate = buildFullDate(ym, tx.date)
+        if (this.filterDateFrom && fullDate < this.filterDateFrom) return false
+        if (this.filterDateTo && fullDate > this.filterDateTo) return false
+        return true
+      }),
+    )
 
     renderSharedHeader(contentEl, {
       view: this,
       walletFile: this.walletFile,
       activeView: 'dashboard',
-      yearMonth: this.currentYearMonth,
-      onMonthChange: (ym) => { this.currentYearMonth = ym; void this.render() },
+      yearMonth: this.dateFilterMode === 'month' ? this.currentYearMonth : null,
+      onMonthChange: (ym) => {
+        this.currentYearMonth = ym
+        this.filterDateFrom = null
+        this.filterDateTo = null
+        void this.render()
+      },
+    })
+
+    const defaults = this.getMonthDateDefaults()
+    const filterWrap = contentEl.createDiv('pw-dash-filter-wrap')
+    renderDateFilterBar({
+      container: filterWrap,
+      mode: this.dateFilterMode,
+      dateFrom: this.filterDateFrom,
+      dateTo: this.filterDateTo,
+      defaultFrom: defaults.from,
+      defaultTo: defaults.to,
+      onModeChange: (nextMode) => {
+        this.dateFilterMode = nextMode
+        if (nextMode === 'month') {
+          this.filterDateFrom = null
+          this.filterDateTo = null
+        } else if (nextMode === 'day') {
+          const day = this.filterDateFrom ?? defaults.from
+          this.filterDateFrom = day
+          this.filterDateTo = day
+        } else {
+          this.filterDateFrom = this.filterDateFrom ?? defaults.from
+          this.filterDateTo = this.filterDateTo ?? defaults.to
+        }
+        void this.render()
+      },
+      onApply: (mode, from, to) => {
+        this.dateFilterMode = mode
+        this.filterDateFrom = from
+        this.filterDateTo = to
+        void this.render()
+      },
     })
 
     const dp = this.walletFile.getConfig().decimalPlaces ?? 0
