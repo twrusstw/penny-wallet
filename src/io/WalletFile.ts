@@ -112,7 +112,7 @@ export function parseMonthFile(content: string): Transaction[] {
 }
 
 export function parseFrontmatter(content: string): Partial<MonthSummary> {
-  const match = content.match(/^---\n([\s\S]*?)\n---/)
+  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---/)
   if (!match) return {}
   const fm: Record<string, number> = {}
   for (const line of match[1].split('\n')) {
