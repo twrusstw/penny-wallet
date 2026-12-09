@@ -793,8 +793,13 @@ export class WalletFile {
 
   private getLocaleCashName(): string {
     try {
-      const lang = (window as Window & { moment?: { locale?: () => string } }).moment?.locale?.() ?? ''
-      if (lang.startsWith('zh')) return '預設錢包'
+      const lang = ((window as Window & { moment?: { locale?: () => string } }).moment?.locale?.() ?? '').toLowerCase()
+      if (lang.startsWith('zh')) {
+        if (lang.includes('tw') || lang.includes('hk') || lang.includes('mo') || lang.includes('hant')) {
+          return '預設錢包'
+        }
+        return '默认钱包'
+      }
     } catch { /* ignore */ }
     return 'Default Wallet'
   }
