@@ -89,6 +89,8 @@ const translations = {
     'detail.filterAccount': '帳戶',
     'detail.filterAllAccounts': '全部帳戶',
     'detail.filterDateRange': '日期範圍',
+    'detail.dateModeMonth': '按月',
+    'detail.dateModeRange': '自訂日期',
     'detail.filterClearAll': '清除全部',
     'detail.filterDone': '完成',
 
@@ -301,6 +303,8 @@ const translations = {
     'detail.filterAccount': 'Account',
     'detail.filterAllAccounts': 'All accounts',
     'detail.filterDateRange': 'Date range',
+    'detail.dateModeMonth': 'By month',
+    'detail.dateModeRange': 'Custom range',
     'detail.filterClearAll': 'Clear all',
     'detail.filterDone': 'Done',
 

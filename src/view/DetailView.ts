@@ -4,10 +4,11 @@ import { TransactionModal } from '../modal/TransactionModal'
 import { MobileTransactionModal } from '../modal/MobileTransactionModal'
 import { openFilterSheet } from '../modal/BottomSheetPicker'
 import { t, translateCategory } from '../i18n'
-import { Transaction, TransactionType } from '../types'
+import { TransactionType } from '../types'
 import { currentYearMonth, formatAmount } from '../utils'
 import { renderSharedHeader } from './SharedHeader'
 import { buildAmountDisplay, buildLine3Display, buildWalletText } from './detailRow'
+import { buildFullDate, CachedTransaction, resolveTargetMonths } from './detailDateRange'
 
 export const DETAIL_VIEW_TYPE = 'penny-wallet-detail'
 
@@ -19,6 +20,7 @@ export class DetailView extends ItemView {
   private filterWallets: Set<string> = new Set()          // empty = all
   private filterDateFrom: string | null = null            // YYYY-MM-DD; null = no lower bound
   private filterDateTo: string | null = null              // YYYY-MM-DD; null = no upper bound
+  private dateFilterMode: 'month' | 'range' = 'month'
   private filterSearch: string = ''
   private catPanelOpen: boolean = false
   private accountPanelOpen: boolean = false
@@ -26,7 +28,7 @@ export class DetailView extends ItemView {
   private viewportCleanup: (() => void) | undefined
 
   // Refs for lightweight list updates (search)
-  private cachedTransactions: Transaction[] = []
+  private cachedTransactions: CachedTransaction[] = []
   private cachedDp: 0 | 2 = 0
   private listEl: HTMLElement | null = null
   private listWrapEl: HTMLElement | null = null
@@ -49,6 +51,7 @@ export class DetailView extends ItemView {
       this.filterWallets.clear()
       this.filterDateFrom = null
       this.filterDateTo = null
+      this.dateFilterMode = 'month'
       this.filterSearch = ''
     }
     if (state?.yearMonth) this.currentYearMonth = state.yearMonth as string
@@ -100,9 +103,11 @@ export class DetailView extends ItemView {
       view: this,
       walletFile: this.walletFile,
       activeView: 'detail',
-      yearMonth: this.currentYearMonth,
+      yearMonth: this.dateFilterMode === 'month' ? this.currentYearMonth : null,
       onMonthChange: (ym) => {
         this.currentYearMonth = ym
+        this.filterDateFrom = null
+        this.filterDateTo = null
         void this.render()
       },
     })
@@ -126,13 +131,25 @@ export class DetailView extends ItemView {
   }
 
   private async ensureCacheForCurrentFilter() {
-    this.cachedTransactions = (await this.walletFile.readMonth(this.currentYearMonth))
-      .sort((a, b) => {
-        const dateCompare = b.date.localeCompare(a.date)
-        if (dateCompare !== 0) return dateCompare
-        if (a.createdAt && b.createdAt) return b.createdAt.localeCompare(a.createdAt)
-        return 0
-      })
+    const months = resolveTargetMonths(
+      this.walletFile.getAllYearMonths(),
+      this.currentYearMonth,
+      this.filterDateFrom,
+      this.filterDateTo,
+    )
+    const monthLists = await Promise.all(months.map(ym => this.walletFile.readMonth(ym)))
+    const combined: CachedTransaction[] = []
+    months.forEach((ym, idx) => {
+      for (const tx of monthLists[idx]) {
+        combined.push({ tx, yearMonth: ym, fullDate: buildFullDate(ym, tx.date) })
+      }
+    })
+    this.cachedTransactions = combined.sort((a, b) => {
+      const dateCompare = b.fullDate.localeCompare(a.fullDate)
+      if (dateCompare !== 0) return dateCompare
+      if (a.tx.createdAt && b.tx.createdAt) return b.tx.createdAt.localeCompare(a.tx.createdAt)
+      return 0
+    })
   }
 
   private getMonthDateDefaults(): { from: string; to: string } {
@@ -152,12 +169,12 @@ export class DetailView extends ItemView {
 
     if (!showCategories) return
 
-    const catSource = this.cachedTransactions.filter(tx => {
+    const catSource = this.cachedTransactions.filter(({ tx }) => {
       if (this.filterTypes.size === 0) return tx.type === 'expense' || tx.type === 'income' || tx.type === 'transfer'
       return this.filterTypes.has(tx.type)
     })
     const allCategories = new Set<string>()
-    catSource.forEach(tx => { if (tx.category) allCategories.add(tx.category) })
+    catSource.forEach(({ tx }) => { if (tx.category) allCategories.add(tx.category) })
 
     for (const cat of this.filterCategories) {
       if (!allCategories.has(cat)) this.filterCategories.delete(cat)
@@ -427,29 +444,54 @@ export class DetailView extends ItemView {
     const row = header.createDiv('pw-detail-date-row')
     const defaults = this.getMonthDateDefaults()
 
-    const fromInput = row.createEl('input', { cls: 'pw-date-input' })
-    fromInput.type = 'date'
-    fromInput.min = defaults.from
-    fromInput.max = defaults.to
-    fromInput.value = this.filterDateFrom ?? defaults.from
-    fromInput.dataset['testid'] = 'date-input-from'
-    fromInput.addEventListener('change', () => {
-      this.filterDateFrom = fromInput.value || null
+    const modeSwitch = row.createDiv('pw-date-mode-switch')
+    const monthBtn = modeSwitch.createEl('button', {
+      cls: 'pw-date-mode-btn' + (this.dateFilterMode === 'month' ? ' is-active' : ''),
+      text: t('detail.dateModeMonth'),
+    })
+    monthBtn.dataset['testid'] = 'date-mode-month'
+    monthBtn.addEventListener('click', () => {
+      if (this.dateFilterMode === 'month') return
+      this.dateFilterMode = 'month'
+      this.filterDateFrom = null
+      this.filterDateTo = null
       void this.render()
     })
 
-    row.createEl('span', { text: '─', cls: 'pw-date-sep' })
-
-    const toInput = row.createEl('input', { cls: 'pw-date-input' })
-    toInput.type = 'date'
-    toInput.min = defaults.from
-    toInput.max = defaults.to
-    toInput.value = this.filterDateTo ?? defaults.to
-    toInput.dataset['testid'] = 'date-input-to'
-    toInput.addEventListener('change', () => {
-      this.filterDateTo = toInput.value || null
+    const rangeBtn = modeSwitch.createEl('button', {
+      cls: 'pw-date-mode-btn' + (this.dateFilterMode === 'range' ? ' is-active' : ''),
+      text: t('detail.dateModeRange'),
+    })
+    rangeBtn.dataset['testid'] = 'date-mode-range'
+    rangeBtn.addEventListener('click', () => {
+      if (this.dateFilterMode === 'range') return
+      this.dateFilterMode = 'range'
+      this.filterDateFrom = this.filterDateFrom ?? defaults.from
+      this.filterDateTo = this.filterDateTo ?? defaults.to
       void this.render()
     })
+
+    if (this.dateFilterMode === 'range') {
+      const fromInput = row.createEl('input', { cls: 'pw-date-input' })
+      fromInput.type = 'date'
+      fromInput.value = this.filterDateFrom ?? defaults.from
+      fromInput.dataset['testid'] = 'date-input-from'
+      fromInput.addEventListener('change', () => {
+        this.filterDateFrom = fromInput.value || null
+        void this.render()
+      })
+
+      row.createEl('span', { text: '─', cls: 'pw-date-sep' })
+
+      const toInput = row.createEl('input', { cls: 'pw-date-input' })
+      toInput.type = 'date'
+      toInput.value = this.filterDateTo ?? defaults.to
+      toInput.dataset['testid'] = 'date-input-to'
+      toInput.addEventListener('change', () => {
+        this.filterDateTo = toInput.value || null
+        void this.render()
+      })
+    }
 
     const clearBtn = row.createEl('button', {
       cls: 'pw-action-btn pw-clear-btn',
@@ -465,6 +507,7 @@ export class DetailView extends ItemView {
     this.filterWallets.clear()
     this.filterDateFrom = null
     this.filterDateTo = null
+    this.dateFilterMode = 'month'
     this.filterSearch = ''
     void this.render()
   }
@@ -476,6 +519,7 @@ export class DetailView extends ItemView {
       wallets: new Set(this.filterWallets),
       dateFrom: this.filterDateFrom,
       dateTo: this.filterDateTo,
+      dateMode: this.dateFilterMode,
       search: this.filterSearch,
     }
 
@@ -500,6 +544,7 @@ export class DetailView extends ItemView {
         this.filterWallets = snapshot.wallets
         this.filterDateFrom = snapshot.dateFrom
         this.filterDateTo = snapshot.dateTo
+        this.dateFilterMode = snapshot.dateMode
         this.filterSearch = snapshot.search
       },
       onDone: () => {},
@@ -549,12 +594,12 @@ export class DetailView extends ItemView {
 
     // ── 分類（依 type filter 動態調整來源）──
     {
-      const catSource = this.cachedTransactions.filter(tx => {
+      const catSource = this.cachedTransactions.filter(({ tx }) => {
         if (this.filterTypes.size === 0) return tx.type === 'expense' || tx.type === 'income' || tx.type === 'transfer'
         return this.filterTypes.has(tx.type)
       })
       const allCategories = new Set<string>()
-      catSource.forEach(tx => { if (tx.category) allCategories.add(tx.category) })
+      catSource.forEach(({ tx }) => { if (tx.category) allCategories.add(tx.category) })
       // 修剪掉已選但目前 type filter 下不存在的分類
       for (const cat of this.filterCategories) {
         if (!allCategories.has(cat)) this.filterCategories.delete(cat)
@@ -644,24 +689,20 @@ export class DetailView extends ItemView {
 
       const fromInput = row.createEl('input', { cls: 'pw-date-input' })
       fromInput.type = 'date'
-      fromInput.min = defaults.from
-      fromInput.max = defaults.to
       fromInput.value = this.filterDateFrom ?? defaults.from
       fromInput.addEventListener('change', () => {
         this.filterDateFrom = fromInput.value || null
-        this.applyFilters()
+        void this.ensureCacheForCurrentFilter().then(() => this.applyFilters())
       })
 
       row.createEl('span', { text: '─', cls: 'pw-date-sep' })
 
       const toInput = row.createEl('input', { cls: 'pw-date-input' })
       toInput.type = 'date'
-      toInput.min = defaults.from
-      toInput.max = defaults.to
       toInput.value = this.filterDateTo ?? defaults.to
       toInput.addEventListener('change', () => {
         this.filterDateTo = toInput.value || null
-        this.applyFilters()
+        void this.ensureCacheForCurrentFilter().then(() => this.applyFilters())
       })
     }
 
@@ -676,6 +717,7 @@ export class DetailView extends ItemView {
       this.filterWallets.clear()
       this.filterDateFrom = null
       this.filterDateTo = null
+      this.dateFilterMode = 'month'
       this.filterSearch = ''
       rerender()
       this.applyFilters()
@@ -685,19 +727,15 @@ export class DetailView extends ItemView {
   private applyFilters() {
     if (!this.listEl || !this.subtotalEl) return
 
-    const filtered = this.cachedTransactions.filter(tx => {
+    const filtered = this.cachedTransactions.filter(({ tx, fullDate }) => {
       if (this.filterTypes.size > 0 && !this.filterTypes.has(tx.type)) return false
       if (this.filterCategories.size > 0 && !this.filterCategories.has(tx.category ?? '')) return false
       if (this.filterWallets.size > 0
        && !this.filterWallets.has(tx.wallet ?? '')
        && !this.filterWallets.has(tx.fromWallet ?? '')
        && !this.filterWallets.has(tx.toWallet ?? '')) return false
-      if (this.filterDateFrom || this.filterDateTo) {
-        const txDay = tx.date.split('/')[1] ?? ''
-        const txFullDate = `${this.currentYearMonth}-${txDay}`
-        if (this.filterDateFrom && txFullDate < this.filterDateFrom) return false
-        if (this.filterDateTo   && txFullDate > this.filterDateTo)   return false
-      }
+      if (this.filterDateFrom && fullDate < this.filterDateFrom) return false
+      if (this.filterDateTo   && fullDate > this.filterDateTo)   return false
       if (this.filterSearch) {
         const q = this.filterSearch.toLowerCase()
         const matchNote = tx.note?.toLowerCase().includes(q) ?? false
@@ -707,17 +745,20 @@ export class DetailView extends ItemView {
       return true
     })
 
+    const years = new Set(filtered.map(item => item.yearMonth.slice(0, 4)))
+    const showYear = years.size > 1
+
     this.listEl.empty()
     if (filtered.length === 0) {
       this.listEl.createEl('p', { text: t('detail.noTransactions'), cls: 'pw-no-data' })
     } else {
-      for (const tx of filtered) {
-        this.renderTxRow(this.listEl, tx, this.cachedDp)
+      for (const item of filtered) {
+        this.renderTxRow(this.listEl, item, this.cachedDp, showYear)
       }
     }
 
     let subIncome = 0, subExpense = 0
-    for (const tx of filtered) {
+    for (const { tx } of filtered) {
       if (tx.type === 'income') subIncome += tx.amount
       if (tx.type === 'expense') subExpense += tx.amount
     }
@@ -732,12 +773,14 @@ export class DetailView extends ItemView {
     })
   }
 
-  private renderTxRow(container: HTMLElement, tx: Transaction, dp: 0 | 2 = 0) {
+  private renderTxRow(container: HTMLElement, item: CachedTransaction, dp: 0 | 2 = 0, showYear = false) {
+    const { tx, yearMonth } = item
     const row = container.createDiv('pw-tx-row')
     row.dataset['testid'] = 'tx-row'
 
     // col1: date (V-center, large)
-    row.createEl('span', { text: tx.date, cls: 'pw-tx-date' })
+    const dateLabel = showYear ? `${yearMonth.slice(2, 4)}/${tx.date}` : tx.date
+    row.createEl('span', { text: dateLabel, cls: 'pw-tx-date' })
 
     // col2: type badge (V-center)
     row.createEl('span', {
@@ -779,7 +822,7 @@ export class DetailView extends ItemView {
         this.walletFile,
         {},
         tx,
-        this.currentYearMonth,
+        yearMonth,
         () => (this.app.workspace as Events).trigger('penny-wallet:refresh'),
         null,
       ).open()
